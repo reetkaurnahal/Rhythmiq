@@ -1,0 +1,134 @@
+import torch
+from audiocraft.models import MusicGen
+import torchaudio
+from pydub import AudioSegment
+from pydub.playback import play
+import os
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+import threading
+
+
+class MusicGenApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("AI Music Generator")
+        self.root.geometry("600x400")
+        self.model = None
+        self.audio_path = "generated_music.wav"
+        self.setup_ui()
+
+    def setup_ui(self):
+        # Main frame
+        main_frame = ttk.Frame(self.root, padding="20")
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Title
+        ttk.Label(main_frame, text="AI Music Generator", font=('Helvetica', 16, 'bold')).pack(pady=10)
+
+        # Description
+        ttk.Label(main_frame, text="Describe the music you want to generate:").pack(anchor=tk.W)
+        self.description_entry = tk.Text(main_frame, height=5, width=60, wrap=tk.WORD)
+        self.description_entry.pack(pady=5)
+        self.description_entry.insert("1.0", "80s synthwave with heavy bass, 120 BPM")
+
+        # Duration slider
+        ttk.Label(main_frame, text="Duration (seconds):").pack(anchor=tk.W)
+        self.duration_slider = ttk.Scale(main_frame, from_=5, to=30, value=10, orient=tk.HORIZONTAL)
+        self.duration_slider.pack(fill=tk.X, pady=5)
+        self.duration_label = ttk.Label(main_frame, text="10")
+        self.duration_label.pack()
+        self.duration_slider.bind("<Motion>", self.update_duration_label)
+
+        # Buttons
+        button_frame = ttk.Frame(main_frame)
+        button_frame.pack(pady=20)
+
+        self.generate_btn = ttk.Button(button_frame, text="Generate Music", command=self.start_generation_thread)
+        self.generate_btn.pack(side=tk.LEFT, padx=5)
+
+        self.play_btn = ttk.Button(button_frame, text="Play", command=self.play_audio, state=tk.DISABLED)
+        self.play_btn.pack(side=tk.LEFT, padx=5)
+
+        self.save_btn = ttk.Button(button_frame, text="Save", command=self.save_audio, state=tk.DISABLED)
+        self.save_btn.pack(side=tk.LEFT, padx=5)
+
+        # Status bar
+        self.status_var = tk.StringVar()
+        self.status_var.set("Ready")
+        ttk.Label(main_frame, textvariable=self.status_var, relief=tk.SUNKEN).pack(fill=tk.X, pady=10)
+
+    def update_duration_label(self, event):
+        self.duration_label.config(text=f"{int(self.duration_slider.get())}")
+
+    def load_model(self):
+        if self.model is None:
+            self.status_var.set("Loading model... (first time may take 2-3 minutes)")
+            self.model = MusicGen.get_pretrained('facebook/musicgen-small')
+
+    def generate_music(self):
+        try:
+            self.generate_btn.config(state=tk.DISABLED)
+            description = self.description_entry.get("1.0", tk.END).strip()
+            duration = int(self.duration_slider.get())
+
+            if not description:
+                messagebox.showerror("Error", "Please enter a description")
+                return
+
+            self.load_model()
+            self.status_var.set("Generating music...")
+
+            self.model.set_generation_params(
+                use_sampling=True,
+                top_k=250,
+                duration=duration
+            )
+
+            audio_tensor = self.model.generate([description], progress=True)[0]
+            torchaudio.save(self.audio_path, audio_tensor.detach().cpu(), 32000)
+
+            self.status_var.set(f"Generated: {description}")
+            self.play_btn.config(state=tk.NORMAL)
+            self.save_btn.config(state=tk.NORMAL)
+
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+            self.status_var.set("Error occurred")
+        finally:
+            self.generate_btn.config(state=tk.NORMAL)
+
+    def start_generation_thread(self):
+        thread = threading.Thread(target=self.generate_music)
+        thread.start()
+
+    def play_audio(self):
+        try:
+            self.status_var.set("Playing audio...")
+            audio = AudioSegment.from_file(self.audio_path)
+            play(audio)
+            self.status_var.set("Audio playback finished")
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+            self.status_var.set("Playback error")
+
+    def save_audio(self):
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".wav",
+            filetypes=[("WAV files", "*.wav"), ("All files", "*.*")],
+            initialfile="generated_music.wav"
+        )
+        if file_path:
+            try:
+                import shutil
+                shutil.copy(self.audio_path, file_path)
+                self.status_var.set(f"Saved to {file_path}")
+            except Exception as e:
+                messagebox.showerror("Error", str(e))
+                self.status_var.set("Save failed")
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = MusicGenApp(root)
+    root.mainloop()
